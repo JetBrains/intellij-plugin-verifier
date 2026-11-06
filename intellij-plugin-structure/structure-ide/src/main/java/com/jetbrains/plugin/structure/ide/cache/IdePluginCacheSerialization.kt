@@ -28,6 +28,7 @@ import com.jetbrains.plugin.structure.intellij.plugin.PluginMainModuleDependency
 import com.jetbrains.plugin.structure.intellij.plugin.PluginV1Dependency
 import com.jetbrains.plugin.structure.intellij.plugin.PluginV2Dependency
 import com.jetbrains.plugin.structure.intellij.plugin.ProductDescriptor
+import com.jetbrains.plugin.structure.intellij.plugin.module.IdeModule
 import com.jetbrains.plugin.structure.intellij.version.IdeVersion
 import com.jetbrains.plugin.structure.intellij.version.ProductReleaseVersion
 import org.jdom2.input.SAXBuilder
@@ -39,6 +40,7 @@ import java.time.LocalDate
 
 internal fun IdePlugin.toCachedPluginData(idePath: Path, outputter: XMLOutputter): CachedPluginData {
   return CachedPluginData(
+    kind = if (this is IdeModule) PLUGIN_KIND_IDE_MODULE else PLUGIN_KIND_PLUGIN,
     pluginId = pluginId,
     pluginName = pluginName,
     pluginVersion = pluginVersion,
@@ -51,6 +53,7 @@ internal fun IdePlugin.toCachedPluginData(idePath: Path, outputter: XMLOutputter
     pluginMainModuleDependencies = pluginMainModuleDependencies.map { it.pluginId },
     incompatibleWith = incompatibleWith.toList(),
     pluginAliases = pluginAliases.toSet(),
+    definedModules = if (this is IdeModule) ideModuleDefinedModules() else emptySet(),
     contentModules = contentModules.map { it.toCachedModuleData() },
     isImplementationDetail = isImplementationDetail,
     useIdeClassLoader = useIdeClassLoader,
@@ -79,7 +82,46 @@ internal fun IdePlugin.toCachedPluginData(idePath: Path, outputter: XMLOutputter
   )
 }
 
-internal fun CachedPluginData.toIdePluginImpl(idePath: Path, builder: SAXBuilder): IdePluginImpl {
+@Suppress("DEPRECATION")
+private fun IdeModule.ideModuleDefinedModules(): Set<String> = definedModules
+
+internal fun CachedPluginData.toIdePlugin(idePath: Path, builder: SAXBuilder): IdePlugin = when (kind) {
+  PLUGIN_KIND_PLUGIN -> toIdePluginImpl(idePath, builder)
+  PLUGIN_KIND_IDE_MODULE -> toIdeModule(idePath, builder)
+  else -> throw IllegalStateException("Unknown cached plugin kind: '$kind'")
+}
+
+/**
+ * Restores an [IdeModule]. Mirrors the state that [IdeModule.clone] copies; everything else on
+ * [IdeModule] is constant.
+ */
+private fun CachedPluginData.toIdeModule(idePath: Path, builder: SAXBuilder): IdeModule {
+  val cached = this
+  val id = requireNotNull(cached.pluginId) { "Cached IDE module has no identifier" }
+  return IdeModule(id, cached.pluginVersion, cached.restoreClasspath(idePath), cached.hasPackagePrefix).apply {
+    if (cached.underlyingDocumentXml.isNotEmpty()) {
+      underlyingDocument = builder.build(StringReader(cached.underlyingDocumentXml))
+    }
+    cached.extensionsXml.forEach { (epName, xmlList) ->
+      extensions[epName] = xmlList.map { builder.build(StringReader(it)).rootElement }
+    }
+    cached.dependsList.forEach { addDepends(DependsPluginDependency(it.pluginId, it.isOptional, it.configFile)) }
+    cached.contentModuleDependencies.forEach { addContentModuleDependency(ContentModuleDependency(it.moduleName, it.namespace)) }
+    cached.pluginMainModuleDependencies.forEach { addPluginMainModuleDependency(PluginMainModuleDependency(it)) }
+    moduleVisibility = ModuleVisibility.valueOf(cached.moduleVisibility)
+    cached.pluginAliases.forEach { addPluginAlias(it) }
+    cached.definedModules.forEach { addDefinedModule(it) }
+    cached.appContainerDescriptor.populateInto(appContainerDescriptor)
+    cached.projectContainerDescriptor.populateInto(projectContainerDescriptor)
+    cached.moduleContainerDescriptor.populateInto(moduleContainerDescriptor)
+  }
+}
+
+private fun CachedPluginData.restoreClasspath(idePath: Path): Classpath = Classpath.ofEntries(classpath.map {
+  ClasspathEntry(it.path.toAbsolutePath(idePath), ClasspathOrigin.valueOf(it.origin))
+})
+
+private fun CachedPluginData.toIdePluginImpl(idePath: Path, builder: SAXBuilder): IdePluginImpl {
   val cached = this
   return IdePluginImpl().apply {
     pluginId = cached.pluginId
@@ -88,9 +130,7 @@ internal fun CachedPluginData.toIdePluginImpl(idePath: Path, builder: SAXBuilder
     sinceBuild = cached.sinceBuild?.let { IdeVersion.createIdeVersionIfValid(it) }
     untilBuild = cached.untilBuild?.let { IdeVersion.createIdeVersionIfValid(it) }
     originalFile = cached.originalFile?.toAbsolutePath(idePath)
-    classpath = Classpath.ofEntries(cached.classpath.map {
-      ClasspathEntry(it.path.toAbsolutePath(idePath), ClasspathOrigin.valueOf(it.origin))
-    })
+    classpath = cached.restoreClasspath(idePath)
     cached.dependsList.forEach { addDepends(DependsPluginDependency(it.pluginId, it.isOptional, it.configFile)) }
     cached.contentModuleDependencies.forEach { addContentModuleDependency(ContentModuleDependency(it.moduleName, it.namespace)) }
     cached.pluginMainModuleDependencies.forEach { addPluginMainModuleDependency(PluginMainModuleDependency(it)) }
@@ -182,7 +222,7 @@ private fun ModuleDescriptor.toCachedModuleDescriptorData(idePath: Path, outputt
 
 private fun CachedModuleDescriptorData.toModuleDescriptor(idePath: Path, builder: SAXBuilder) =
   ModuleDescriptor.of(
-    module = module.toIdePluginImpl(idePath, builder),
+    module = module.toIdePlugin(idePath, builder),
     moduleDefinition = moduleDefinition.toModule(),
     resolvedDependencies = resolvedDependencies.map { it.toPluginDependency() },
     declaredDependencies = declaredDependencies.map { it.toPluginDependency() }
@@ -198,7 +238,7 @@ private fun OptionalPluginDescriptor.toCachedOptionalDescriptorData(idePath: Pat
   )
 
 private fun CachedOptionalDescriptorData.toOptionalPluginDescriptor(idePath: Path, builder: SAXBuilder) =
-  OptionalPluginDescriptor(dependency.toPluginDependency(), optionalPlugin.toIdePluginImpl(idePath, builder), configurationFilePath)
+  OptionalPluginDescriptor(dependency.toPluginDependency(), optionalPlugin.toIdePlugin(idePath, builder), configurationFilePath)
 
 // --- PluginDependency ---
 

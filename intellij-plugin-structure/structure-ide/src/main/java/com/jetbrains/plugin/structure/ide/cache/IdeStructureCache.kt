@@ -9,7 +9,6 @@ import com.fasterxml.jackson.module.kotlin.kotlinModule
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.jetbrains.plugin.structure.intellij.platform.ProductInfo
 import com.jetbrains.plugin.structure.intellij.plugin.IdePlugin
-import com.jetbrains.plugin.structure.intellij.plugin.IdePluginImpl
 import com.jetbrains.plugin.structure.intellij.version.IdeVersion
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -27,7 +26,7 @@ interface IdeStructureCache {
   /**
    * Returns the cached list of plugins for the given IDE, or `null` on a cache miss or stale entry.
    */
-  fun get(idePath: Path, ideVersion: IdeVersion): List<IdePluginImpl>?
+  fun get(idePath: Path, ideVersion: IdeVersion): List<IdePlugin>?
 
   /**
    * Writes the plugin list for the given IDE to the cache.
@@ -49,7 +48,7 @@ class DiskIdeStructureCache(private val cacheDir: Path) : IdeStructureCache {
     }
   }
 
-  override fun get(idePath: Path, ideVersion: IdeVersion): List<IdePluginImpl>? {
+  override fun get(idePath: Path, ideVersion: IdeVersion): List<IdePlugin>? {
     val cacheFile = cacheFileFor(ideVersion)
     if (!Files.exists(cacheFile)) return null
 
@@ -63,7 +62,7 @@ class DiskIdeStructureCache(private val cacheDir: Path) : IdeStructureCache {
       if (descriptor.productInfoMtime != mtime) return null
 
       val builder = newSaxBuilder()
-      descriptor.plugins.map { it.toIdePluginImpl(idePath, builder) }
+      descriptor.plugins.map { it.toIdePlugin(idePath, builder) }
     } catch (e: Exception) {
       LOG.warn("Discarding unreadable IDE structure cache at {}: {}", cacheFile, e.message)
       Files.deleteIfExists(cacheFile)

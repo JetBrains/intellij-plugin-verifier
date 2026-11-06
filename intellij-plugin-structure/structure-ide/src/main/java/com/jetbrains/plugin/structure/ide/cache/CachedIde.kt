@@ -11,7 +11,6 @@ import com.jetbrains.plugin.structure.ide.layout.LayoutComponents
 import com.jetbrains.plugin.structure.ide.layout.LayoutComponentsAware
 import com.jetbrains.plugin.structure.intellij.platform.ProductInfo
 import com.jetbrains.plugin.structure.intellij.plugin.IdePlugin
-import com.jetbrains.plugin.structure.intellij.plugin.IdePluginImpl
 import com.jetbrains.plugin.structure.intellij.version.IdeVersion
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -31,7 +30,7 @@ internal class CachedIde(
   private val idePath: Path,
   private val ideVersion: IdeVersion,
   private val info: ProductInfo,
-  private val cachedPlugins: List<IdePluginImpl>,
+  private val cachedPlugins: List<IdePlugin>,
   private val validatedLayoutComponents: LayoutComponents
 ) : Ide(), ProductInfoAware, LayoutComponentsAware {
 

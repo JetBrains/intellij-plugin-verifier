@@ -8,6 +8,8 @@ import com.jetbrains.plugin.structure.base.utils.contentBuilder.buildDirectory
 import com.jetbrains.plugin.structure.intellij.plugin.IdePlugin
 import com.jetbrains.plugin.structure.intellij.plugin.IdePluginManager
 import com.jetbrains.plugin.structure.intellij.plugin.InlineDeclaredModuleV2Dependency
+import com.jetbrains.plugin.structure.intellij.plugin.module.IdeModule
+import com.jetbrains.plugin.structure.intellij.version.IdeVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,9 +53,30 @@ class IdePluginCacheSerializationTest {
     assertEquals("intellij.platform.backend", restored.contentModules.single { it.name == "example.inline" }.requiredIfAvailable)
   }
 
+  @Test
+  fun `IDE module keeps its type and defined modules across a cache round-trip`() {
+    val ideRoot = temporaryFolder.newFolder("ide").toPath()
+    val source = createPlugin(ideRoot)
+    val original = IdeModule.clone(source, "intellij.example.ide.module", source.classpath, IdeVersion.createIdeVersion("IU-263.1"))
+    val restored = roundTrip(original, ideRoot)
+
+    assertTrue("Expected IdeModule, got ${restored::class.simpleName}", restored is IdeModule)
+    assertEquals(original.pluginId, restored.pluginId)
+    assertEquals(original.pluginVersion, restored.pluginVersion)
+    @Suppress("DEPRECATION")
+    assertEquals(original.definedModules, restored.definedModules)
+    assertTrue(restored.hasDefinedModuleWithId("example.inline"))
+    @Suppress("DEPRECATION")
+    assertEquals(original.dependencies, restored.dependencies)
+    assertEquals(original.pluginAliases, restored.pluginAliases)
+    assertEquals(original.moduleVisibility, restored.moduleVisibility)
+    assertEquals(original.extensions.keys, restored.extensions.keys)
+    assertEquals(original.classpath.entries.map { it.path }, restored.classpath.entries.map { it.path })
+  }
+
   private fun roundTrip(plugin: IdePlugin, ideRoot: Path): IdePlugin {
     val json = mapper.writeValueAsString(plugin.toCachedPluginData(ideRoot, newXmlOutputter()))
-    return mapper.readValue<CachedPluginData>(json).toIdePluginImpl(ideRoot, newSaxBuilder())
+    return mapper.readValue<CachedPluginData>(json).toIdePlugin(ideRoot, newSaxBuilder())
   }
 
   private fun createPlugin(ideRoot: Path): IdePlugin {

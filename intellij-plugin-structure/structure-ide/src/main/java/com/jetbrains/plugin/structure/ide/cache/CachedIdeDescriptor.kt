@@ -6,7 +6,10 @@ package com.jetbrains.plugin.structure.ide.cache
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 
-internal const val CACHE_FORMAT_VERSION = 2
+internal const val CACHE_FORMAT_VERSION = 3
+
+internal const val PLUGIN_KIND_PLUGIN = "plugin"
+internal const val PLUGIN_KIND_IDE_MODULE = "ide-module"
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 internal data class CachedIdeDescriptor(
@@ -18,6 +21,8 @@ internal data class CachedIdeDescriptor(
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 internal data class CachedPluginData(
+  // "plugin" for IdePluginImpl, "ide-module" for IdeModule (an integral platform module, see IdeModule.clone)
+  val kind: String = PLUGIN_KIND_PLUGIN,
   // Identity
   val pluginId: String? = null,
   val pluginName: String? = null,
@@ -34,6 +39,8 @@ internal data class CachedPluginData(
   val incompatibleWith: List<String> = emptyList(),
   // Module declarations
   val pluginAliases: Set<String> = emptySet(),
+  // Only for "ide-module": the module identifiers declared by the IdeModule
+  val definedModules: Set<String> = emptySet(),
   val contentModules: List<CachedModuleData> = emptyList(),
   // Flags
   val isImplementationDetail: Boolean = false,
