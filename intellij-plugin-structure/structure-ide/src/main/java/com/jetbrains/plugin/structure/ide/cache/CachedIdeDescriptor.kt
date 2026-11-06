@@ -6,7 +6,7 @@ package com.jetbrains.plugin.structure.ide.cache
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 
-internal const val CACHE_FORMAT_VERSION = 1
+internal const val CACHE_FORMAT_VERSION = 2
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 internal data class CachedIdeDescriptor(
@@ -93,7 +93,8 @@ internal data class CachedModuleData(
   val actualNamespace: String = "",
   val loadingRule: String = "optional",
   val textContent: String? = null,
-  val configFile: String? = null
+  val configFile: String? = null,
+  val requiredIfAvailable: String? = null
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -144,14 +145,29 @@ internal data class CachedExtensionPoint(
 internal data class CachedModuleDescriptorData(
   val name: String = "",
   val moduleDefinition: CachedModuleData = CachedModuleData(),
-  val module: CachedPluginData = CachedPluginData()
+  val module: CachedPluginData = CachedPluginData(),
+  val resolvedDependencies: List<CachedPluginDependency> = emptyList(),
+  val declaredDependencies: List<CachedPluginDependency> = emptyList()
+)
+
+/**
+ * A [com.jetbrains.plugin.structure.intellij.plugin.PluginDependency] with its concrete subtype preserved,
+ * so that equality, `isModule` and `toString` behave the same after a cache round-trip.
+ *
+ * [contentModuleOwnerId] and [dependerContentModuleId] are only set for the `inline-*` types.
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+internal data class CachedPluginDependency(
+  val type: String = "",
+  val id: String = "",
+  val isOptional: Boolean = false,
+  val contentModuleOwnerId: String? = null,
+  val dependerContentModuleId: String? = null
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 internal data class CachedOptionalDescriptorData(
-  val dependencyId: String = "",
-  val dependencyIsOptional: Boolean = true,
-  val dependencyIsModule: Boolean = false,
+  val dependency: CachedPluginDependency = CachedPluginDependency(),
   val optionalPlugin: CachedPluginData = CachedPluginData(),
   val configurationFilePath: String = ""
 )

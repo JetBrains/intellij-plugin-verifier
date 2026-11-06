@@ -14,14 +14,19 @@ import com.jetbrains.plugin.structure.intellij.plugin.IdePlugin
 import com.jetbrains.plugin.structure.intellij.plugin.IdePluginContentDescriptor
 import com.jetbrains.plugin.structure.intellij.plugin.IdePluginImpl
 import com.jetbrains.plugin.structure.intellij.plugin.IdeTheme
+import com.jetbrains.plugin.structure.intellij.plugin.InlineDeclaredModuleV2Dependency
 import com.jetbrains.plugin.structure.intellij.plugin.KotlinPluginMode
 import com.jetbrains.plugin.structure.intellij.plugin.Module
 import com.jetbrains.plugin.structure.intellij.plugin.ModuleDescriptor
 import com.jetbrains.plugin.structure.intellij.plugin.ModuleLoadingRule
+import com.jetbrains.plugin.structure.intellij.plugin.ModuleV2Dependency
 import com.jetbrains.plugin.structure.intellij.plugin.ModuleVisibility
 import com.jetbrains.plugin.structure.intellij.plugin.MutableIdePluginContentDescriptor
 import com.jetbrains.plugin.structure.intellij.plugin.OptionalPluginDescriptor
+import com.jetbrains.plugin.structure.intellij.plugin.PluginDependency
 import com.jetbrains.plugin.structure.intellij.plugin.PluginMainModuleDependency
+import com.jetbrains.plugin.structure.intellij.plugin.PluginV1Dependency
+import com.jetbrains.plugin.structure.intellij.plugin.PluginV2Dependency
 import com.jetbrains.plugin.structure.intellij.plugin.ProductDescriptor
 import com.jetbrains.plugin.structure.intellij.version.IdeVersion
 import com.jetbrains.plugin.structure.intellij.version.ProductReleaseVersion
@@ -119,10 +124,6 @@ internal fun CachedPluginData.toIdePluginImpl(idePath: Path, builder: SAXBuilder
     description = cached.description
     changeNotes = cached.changeNotes
     url = cached.url
-    @Suppress("DEPRECATION")
-    cached.dependsList.forEach { dep ->
-      dependencies.add(DependsPluginDependency(dep.pluginId, dep.isOptional, dep.configFile).asPluginDependency())
-    }
   }
 }
 
@@ -135,7 +136,8 @@ private fun Module.toCachedModuleData(): CachedModuleData = when (this) {
     namespace = namespace,
     actualNamespace = actualNamespace,
     loadingRule = loadingRule.id,
-    textContent = textContent
+    textContent = textContent,
+    requiredIfAvailable = requiredIfAvailable
   )
   is Module.FileBasedModule -> CachedModuleData(
     type = "filebased",
@@ -143,7 +145,8 @@ private fun Module.toCachedModuleData(): CachedModuleData = when (this) {
     namespace = namespace,
     actualNamespace = actualNamespace,
     loadingRule = loadingRule.id,
-    configFile = configFile
+    configFile = configFile,
+    requiredIfAvailable = requiredIfAvailable
   )
 }
 
@@ -153,14 +156,16 @@ private fun CachedModuleData.toModule(): Module = when (type) {
     namespace = namespace,
     actualNamespace = actualNamespace,
     loadingRule = ModuleLoadingRule.create(loadingRule),
-    textContent = textContent ?: ""
+    textContent = textContent ?: "",
+    requiredIfAvailable = requiredIfAvailable
   )
   else -> Module.FileBasedModule(
     name = name,
     namespace = namespace,
     actualNamespace = actualNamespace,
     loadingRule = ModuleLoadingRule.create(loadingRule),
-    configFile = configFile ?: ""
+    configFile = configFile ?: "",
+    requiredIfAvailable = requiredIfAvailable
   )
 }
 
@@ -170,34 +175,58 @@ private fun ModuleDescriptor.toCachedModuleDescriptorData(idePath: Path, outputt
   CachedModuleDescriptorData(
     name = name,
     moduleDefinition = moduleDefinition.toCachedModuleData(),
-    module = module.toCachedPluginData(idePath, outputter)
+    module = module.toCachedPluginData(idePath, outputter),
+    resolvedDependencies = resolvedDependencies.map { it.toCachedPluginDependency() },
+    declaredDependencies = declaredDependencies.map { it.toCachedPluginDependency() }
   )
 
 private fun CachedModuleDescriptorData.toModuleDescriptor(idePath: Path, builder: SAXBuilder) =
   ModuleDescriptor.of(
     module = module.toIdePluginImpl(idePath, builder),
-    moduleDefinition = moduleDefinition.toModule()
+    moduleDefinition = moduleDefinition.toModule(),
+    resolvedDependencies = resolvedDependencies.map { it.toPluginDependency() },
+    declaredDependencies = declaredDependencies.map { it.toPluginDependency() }
   )
 
 // --- OptionalPluginDescriptor ---
 
 private fun OptionalPluginDescriptor.toCachedOptionalDescriptorData(idePath: Path, outputter: XMLOutputter) =
   CachedOptionalDescriptorData(
-    dependencyId = dependency.id,
-    dependencyIsOptional = dependency.isOptional,
-    dependencyIsModule = dependency.isModule,
+    dependency = dependency.toCachedPluginDependency(),
     optionalPlugin = optionalPlugin.toCachedPluginData(idePath, outputter),
     configurationFilePath = configurationFilePath
   )
 
-private fun CachedOptionalDescriptorData.toOptionalPluginDescriptor(idePath: Path, builder: SAXBuilder): OptionalPluginDescriptor {
-  val dep = object : com.jetbrains.plugin.structure.intellij.plugin.PluginDependency {
-    override val id = dependencyId
-    override val isOptional = dependencyIsOptional
-    override val isModule = dependencyIsModule
-    override fun asOptional() = this
-  }
-  return OptionalPluginDescriptor(dep, optionalPlugin.toIdePluginImpl(idePath, builder), configurationFilePath)
+private fun CachedOptionalDescriptorData.toOptionalPluginDescriptor(idePath: Path, builder: SAXBuilder) =
+  OptionalPluginDescriptor(dependency.toPluginDependency(), optionalPlugin.toIdePluginImpl(idePath, builder), configurationFilePath)
+
+// --- PluginDependency ---
+
+private const val DEP_V1 = "v1"
+private const val DEP_V2_PLUGIN = "v2-plugin"
+private const val DEP_V2_MODULE = "v2-module"
+private const val DEP_INLINE_PLUGIN = "inline-plugin"
+private const val DEP_INLINE_MODULE = "inline-module"
+
+private fun PluginDependency.toCachedPluginDependency(): CachedPluginDependency = when (this) {
+  is PluginV1Dependency -> CachedPluginDependency(DEP_V1, id, isOptional)
+  is PluginV2Dependency -> CachedPluginDependency(DEP_V2_PLUGIN, id, isOptional)
+  is ModuleV2Dependency -> CachedPluginDependency(DEP_V2_MODULE, id, isOptional)
+  is InlineDeclaredModuleV2Dependency.Plugin ->
+    CachedPluginDependency(DEP_INLINE_PLUGIN, id, isOptional, contentModuleOwnerId, dependerContentModuleId)
+  is InlineDeclaredModuleV2Dependency.Module ->
+    CachedPluginDependency(DEP_INLINE_MODULE, id, isOptional, contentModuleOwnerId, dependerContentModuleId)
+  // Fails the cache write (which is caught and logged) rather than silently storing a lossy dependency.
+  else -> throw IllegalStateException("Unsupported plugin dependency type for IDE cache: ${javaClass.name} ($this)")
+}
+
+private fun CachedPluginDependency.toPluginDependency(): PluginDependency = when (type) {
+  DEP_V1 -> if (isOptional) PluginV1Dependency.Optional(id) else PluginV1Dependency.Mandatory(id)
+  DEP_V2_PLUGIN -> PluginV2Dependency(id, isOptional)
+  DEP_V2_MODULE -> ModuleV2Dependency(id, isOptional)
+  DEP_INLINE_PLUGIN -> InlineDeclaredModuleV2Dependency.Plugin(id, isOptional, contentModuleOwnerId!!, dependerContentModuleId!!)
+  DEP_INLINE_MODULE -> InlineDeclaredModuleV2Dependency.Module(id, isOptional, contentModuleOwnerId!!, dependerContentModuleId!!)
+  else -> throw IllegalStateException("Unknown cached plugin dependency type: '$type'")
 }
 
 // --- IdePluginContentDescriptor ---
