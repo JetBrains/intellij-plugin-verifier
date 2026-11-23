@@ -13,7 +13,8 @@ data class TwoTargetsVerificationResults(
   val baseTarget: PluginVerificationTarget,
   val baseResults: List<PluginVerificationResult>,
   val newTarget: PluginVerificationTarget,
-  val newResults: List<PluginVerificationResult>
+  val newResults: List<PluginVerificationResult>,
+  val limitedPluginCoverage: Boolean = false
 ) : TaskResult {
   override fun createTaskResultsPrinter(pluginRepository: PluginRepository) = TwoTargetsResultPrinter()
 }

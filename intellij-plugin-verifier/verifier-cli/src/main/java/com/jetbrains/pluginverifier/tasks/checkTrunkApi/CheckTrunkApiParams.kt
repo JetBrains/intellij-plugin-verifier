@@ -22,7 +22,8 @@ class CheckTrunkApiParams(
   val trunkVerificationDescriptors: List<PluginVerificationDescriptor.IDE>,
   val releaseVerificationTarget: PluginVerificationTarget.IDE,
   val trunkVerificationTarget: PluginVerificationTarget.IDE,
-  val excludeExternalBuildClassesSelector: Boolean
+  val excludeExternalBuildClassesSelector: Boolean,
+  val limitedPluginCoverage: Boolean
 ) : TaskParameters {
   override val presentableText: String
     get() = buildString {

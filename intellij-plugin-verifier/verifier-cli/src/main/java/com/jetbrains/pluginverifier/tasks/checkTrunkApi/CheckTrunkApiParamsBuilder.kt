@@ -18,6 +18,7 @@ import com.jetbrains.pluginverifier.options.CmdOpts
 import com.jetbrains.pluginverifier.options.OptionsParser
 import com.jetbrains.pluginverifier.options.PluginsSet
 import com.jetbrains.pluginverifier.options.filter.PluginFilter
+import com.jetbrains.pluginverifier.output.teamcity.TeamCityLog
 import com.jetbrains.pluginverifier.plugin.PluginDetailsCache
 import com.jetbrains.pluginverifier.reporting.PluginVerificationReportage
 import com.jetbrains.pluginverifier.repository.PluginInfo
@@ -25,6 +26,7 @@ import com.jetbrains.pluginverifier.repository.PluginRepository
 import com.jetbrains.pluginverifier.repository.files.FileLock
 import com.jetbrains.pluginverifier.repository.files.IdleFileLock
 import com.jetbrains.pluginverifier.repository.repositories.local.LocalPluginInfo
+import com.jetbrains.pluginverifier.repository.repositories.marketplace.MarketplaceRepository
 import com.jetbrains.pluginverifier.repository.repositories.marketplace.UpdateInfo
 import com.jetbrains.pluginverifier.resolution.DefaultClassResolverProvider
 import com.jetbrains.pluginverifier.tasks.TaskParametersBuilder
@@ -32,6 +34,7 @@ import com.jetbrains.pluginverifier.tasks.createDependencyFinder
 import com.jetbrains.pluginverifier.tasks.createRepository
 import com.sampullara.cli.Args
 import com.sampullara.cli.Argument
+import org.slf4j.LoggerFactory
 import java.nio.file.Paths
 
 class CheckTrunkApiParamsBuilder(
@@ -83,10 +86,25 @@ class CheckTrunkApiParamsBuilder(
     val releaseLocalRepository = createRepository(apiOpts.releaseLocalPluginRepositoryRoot, opts, archiveManager)
     val trunkLocalRepository = createRepository(apiOpts.trunkLocalPluginRepositoryRoot, opts, archiveManager)
 
-    val message = "Requesting a list of plugins compatible with the release IDE ${releaseIdeDescriptor.ideVersion}"
+    val releaseIdeVersion = releaseIdeDescriptor.ideVersion
+    val message = "Requesting a list of plugins compatible with the release IDE $releaseIdeVersion"
     reportage.logVerificationStage(message)
+    var limitedPluginCoverage = false
     val releaseCompatibleVersions = pluginRepository.retry(message) {
-      getLastCompatiblePlugins(releaseIdeDescriptor.ideVersion)
+      if (this is MarketplaceRepository) {
+        getLastCompatiblePlugins(releaseIdeVersion) { idCount ->
+          limitedPluginCoverage = true
+          val warning = "Marketplace pagination stopped for IDE build ${releaseIdeVersion.asString()}. " +
+            "Plugin verification coverage is incomplete. Continuing with the $idCount plugin IDs already collected."
+          if (opts.needTeamCityLog) {
+            TeamCityLog(System.out).messageWarn(warning)
+          } else {
+            LOG.warn(warning)
+          }
+        }
+      } else {
+        getLastCompatiblePlugins(releaseIdeVersion)
+      }
     }
 
     val releaseIgnoreInLocalRepositoryFilter = IgnorePluginsAvailableInOtherRepositoryFilter(releaseLocalRepository)
@@ -194,7 +212,8 @@ class CheckTrunkApiParamsBuilder(
       trunkVerificationDescriptors,
       releaseVerificationTarget,
       trunkVerificationTarget,
-      opts.excludeExternalBuildClassesSelector
+      opts.excludeExternalBuildClassesSelector,
+      limitedPluginCoverage
     )
   }
 
@@ -231,6 +250,10 @@ class CheckTrunkApiParamsBuilder(
       }
     }
     return latestCompatibleVersions
+  }
+
+  private companion object {
+    val LOG = LoggerFactory.getLogger(CheckTrunkApiParamsBuilder::class.java)
   }
 
 }
