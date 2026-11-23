@@ -56,7 +56,8 @@ class CheckTrunkApiTask(private val parameters: CheckTrunkApiParams) : Task {
         releaseVerificationTarget,
         results.filter { it.verificationTarget == releaseVerificationTarget },
         trunkVerificationTarget,
-        results.filter { it.verificationTarget == trunkVerificationTarget }
+        results.filter { it.verificationTarget == trunkVerificationTarget },
+        limitedPluginCoverage = limitedPluginCoverage
       )
     }
   }

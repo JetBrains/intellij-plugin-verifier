@@ -253,10 +253,15 @@ class TwoTargetsResultPrinter : TaskResultPrinter {
 
     val newProblemsCnt = allProblems.distinctBy { it.shortDescription }.size
     val affectedPluginsCnt = allPlugin2Problems.count { (_, problems) -> problems.isNotEmpty() }
+    val limitedPluginCoverage = twoTargetsVerificationResults.limitedPluginCoverage
     if (newProblemsCnt > 0) {
-      tcLog.buildStatusFailure("$newProblemsCnt new " + "problem".pluralize(newProblemsCnt) + " detected in $newTarget compared to $baseTarget (affecting " + "plugin".pluralizeWithNumber(affectedPluginsCnt) + ")")
+      val coverage = if (limitedPluginCoverage) " (limited)" else ""
+      val problems = "problem".pluralize(newProblemsCnt)
+      val affectedPlugins = "plugin".pluralizeWithNumber(affectedPluginsCnt)
+      tcLog.buildStatusFailure("$newProblemsCnt new $problems$coverage detected in $newTarget compared to $baseTarget (affecting $affectedPlugins)")
     } else {
-      tcLog.buildStatusSuccess("No new compatibility problems found in $newTarget compared to $baseTarget")
+      val summary = if (limitedPluginCoverage) "No new problems (limited)" else "No new compatibility problems"
+      tcLog.buildStatusSuccess("$summary found in $newTarget compared to $baseTarget")
     }
 
     return TeamCityHistory(failedTests)

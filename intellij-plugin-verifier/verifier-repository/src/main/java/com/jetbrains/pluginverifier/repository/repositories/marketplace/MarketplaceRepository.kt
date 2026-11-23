@@ -4,6 +4,8 @@
 
 package com.jetbrains.pluginverifier.repository.repositories.marketplace
 
+import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.github.benmanes.caffeine.cache.LoadingCache
 import com.jetbrains.plugin.structure.intellij.version.IdeVersion
@@ -14,11 +16,19 @@ import org.jetbrains.intellij.pluginRepository.PluginRepositoryFactory
 import org.jetbrains.intellij.pluginRepository.model.*
 import java.net.MalformedURLException
 import java.net.URL
+import java.text.MessageFormat
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-class MarketplaceRepository(val repositoryURL: URL = DEFAULT_URL) : PluginRepository {
+class MarketplaceRepository internal constructor(
+  val repositoryURL: URL,
+  private val waitBetweenPages: () -> Unit
+) : PluginRepository {
+
+  @JvmOverloads
+  constructor(repositoryURL: URL = DEFAULT_URL) :
+    this(repositoryURL, { Thread.sleep(COMPATIBLE_PLUGINS_PAGE_FETCH_DELAY_MS) })
 
   private val pluginRepositoryInstance =
     PluginRepositoryFactory.create(host = repositoryURL.toExternalForm()).withLogging()
@@ -51,30 +61,63 @@ class MarketplaceRepository(val repositoryURL: URL = DEFAULT_URL) : PluginReposi
 
   private val ideVersionInterner = IdeVersionInterner()
 
-  override fun getLastCompatiblePlugins(ideVersion: IdeVersion): List<UpdateInfo> {
+  override fun getLastCompatiblePlugins(ideVersion: IdeVersion): List<UpdateInfo> =
+    getLastCompatiblePlugins(ideVersion, onIncompleteCoverage = null)
+
+  /**
+   * With [onIncompleteCoverage], returns updates for the IDs already fetched when Marketplace rejects
+   * the page at offset 10000 with its known max validation error. Reports the number of IDs after the updates are loaded.
+   */
+  fun getLastCompatiblePlugins(ideVersion: IdeVersion, onIncompleteCoverage: ((Int) -> Unit)?): List<UpdateInfo> {
     val pluginManager = pluginRepositoryInstance.pluginManager
-    val pluginsXmlIds = getCompatiblePluginsXmlIds(ideVersion)
+    val (pluginsXmlIds, incompleteCoverage) = getCompatiblePluginsXmlIds(ideVersion, allowIncompleteCoverage = onIncompleteCoverage != null)
     val updates = pluginManager.searchCompatibleUpdates(pluginsXmlIds, ideVersion.asString(), channel = "")
     val pluginIdAndUpdateIds = updates.map { it.pluginId to it.id }
-    return getPluginInfosForManyPluginIdsAndUpdateIds(pluginIdAndUpdateIds).values.toList()
+    return getPluginInfosForManyPluginIdsAndUpdateIds(pluginIdAndUpdateIds).values.toList().also {
+      if (incompleteCoverage) onIncompleteCoverage?.invoke(pluginsXmlIds.size)
+    }
   }
 
-  private fun getCompatiblePluginsXmlIds(ideVersion: IdeVersion): List<String> {
+  private fun getCompatiblePluginsXmlIds(ideVersion: IdeVersion, allowIncompleteCoverage: Boolean): Pair<List<String>, Boolean> {
     val pluginManager = pluginRepositoryInstance.pluginManager
     val ids = mutableListOf<String>()
     var offset = 0
 
     while (true) {
-      @Suppress("DEPRECATION")
-      val batch = pluginManager.getCompatiblePluginsXmlIds(ideVersion.asString(), COMPATIBLE_PLUGINS_PAGE_SIZE, offset)
+      val batch = try {
+        @Suppress("DEPRECATION")
+        pluginManager.getCompatiblePluginsXmlIds(ideVersion.asString(), COMPATIBLE_PLUGINS_PAGE_SIZE, offset)
+      } catch (e: PluginRepositoryException) {
+        if (allowIncompleteCoverage && offset == COMPATIBLE_PLUGINS_REJECTED_OFFSET &&
+          COMPATIBLE_PLUGINS_PAGE_SIZE == 1000 && isCompatiblePluginsPageLimitError(e)) {
+          return ids to true
+        }
+        throw e
+      }
       ids.addAll(batch)
       offset += batch.size
 
       if (batch.size < COMPATIBLE_PLUGINS_PAGE_SIZE) break
-      Thread.sleep(COMPATIBLE_PLUGINS_PAGE_FETCH_DELAY_MS) // The backing endpoint implemented paging to lower resource usage. To respect that, we add some rate limiting
+      waitBetweenPages()
     }
 
-    return ids
+    return ids to false
+  }
+
+  private fun isCompatiblePluginsPageLimitError(exception: PluginRepositoryException): Boolean {
+    val message = exception.message ?: return false
+    // The REST client appends the actual HTTP status after the response body and reason phrase.
+    if (message.substringAfterLast('\n') != MessageFormat.format("Request failed. Status code {0}.", 400)) return false
+
+    val response = message.trimStart()
+    if (response.substringBefore('\n').trimEnd() == COMPATIBLE_PLUGINS_MAX_ERROR) return true
+    if (!response.startsWith('{')) return false
+    return try {
+      // The first JSON value is the response body. The client adds its own text after it.
+      errorBodyMapper.readTree(response)?.get("message")?.textValue() == COMPATIBLE_PLUGINS_MAX_ERROR
+    } catch (_: JsonProcessingException) {
+      false
+    }
   }
 
   override fun getLastCompatibleVersionOfPlugin(ideVersion: IdeVersion, pluginId: String): UpdateInfo? {
@@ -257,6 +300,10 @@ class MarketplaceRepository(val repositoryURL: URL = DEFAULT_URL) : PluginReposi
   private companion object {
 
     private val DEFAULT_URL = URL("https://plugins.jetbrains.com")
+    private val errorBodyMapper = ObjectMapper()
+
+    private const val COMPATIBLE_PLUGINS_REJECTED_OFFSET = 10000
+    private const val COMPATIBLE_PLUGINS_MAX_ERROR = "Invalid max value: 1000. Should be in 1..10000."
 
     private const val COMPATIBLE_PLUGINS_PAGE_SIZE = 1000 // Max page size allowed by the backing Plugin Search Service
 
