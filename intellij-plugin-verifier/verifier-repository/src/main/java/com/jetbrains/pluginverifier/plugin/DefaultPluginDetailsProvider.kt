@@ -14,9 +14,13 @@ import com.jetbrains.plugin.structure.intellij.classes.plugin.ClassSearchContext
 import com.jetbrains.plugin.structure.intellij.classes.plugin.IdePluginClassesLocations
 import com.jetbrains.plugin.structure.intellij.plugin.IdePlugin
 import com.jetbrains.plugin.structure.intellij.plugin.PluginArchiveManager
+import com.jetbrains.plugin.structure.intellij.problems.IgnoredLevel
 import com.jetbrains.plugin.structure.intellij.problems.IntelliJPluginCreationResultResolver
 import com.jetbrains.plugin.structure.intellij.problems.JetBrainsPluginCreationResultResolver
+import com.jetbrains.plugin.structure.intellij.problems.LevelRemappingPluginCreationResultResolver
 import com.jetbrains.plugin.structure.intellij.problems.PluginCreationResultResolver
+import com.jetbrains.plugin.structure.intellij.problems.ReleaseVersionAndPluginVersionMismatch
+import com.jetbrains.plugin.structure.intellij.problems.remapping.JsonUrlProblemLevelRemappingManager
 import com.jetbrains.plugin.structure.intellij.resources.PluginArchiveResource
 import com.jetbrains.plugin.structure.intellij.utils.DeletableOnClose
 import com.jetbrains.pluginverifier.getConcurrencyLevel
@@ -34,6 +38,7 @@ import kotlin.io.path.absolutePathString
  * or downloaded as a dependency from JetBrains Marketplace.
  *
  * Non-bundled plugins that aren't dependencies are handled by the delegate [PluginDetailsProviderImpl].
+ * They are parsed with [publishedPluginProblemResolver].
  */
 class DefaultPluginDetailsProvider(
   archiveManager: PluginArchiveManager
@@ -45,6 +50,22 @@ class DefaultPluginDetailsProvider(
 
   private val dependencyProblemResolver: PluginCreationResultResolver =
     JetBrainsPluginCreationResultResolver.fromClassPathJson(IntelliJPluginCreationResultResolver())
+
+  /**
+   * The plugins under verification come from the Marketplace, so they are already published. The rules for a first
+   * submission reject some of them before their code is checked: a plugin name with '™', as in published MDLCode 1.6.8,
+   * or a release version that doesn't match the plugin version, as in published Symfony Support 2026.2.316.
+   * Parse them as existing plugins, as `-submission-type existing -mute ReleaseVersionAndPluginVersionMismatch` does
+   * for a plugin file.
+   */
+  private val publishedPluginProblemResolver: PluginCreationResultResolver =
+    LevelRemappingPluginCreationResultResolver(
+      JetBrainsPluginCreationResultResolver.fromClassPathJson(
+        JsonUrlProblemLevelRemappingManager.fromClassPathJson().defaultExistingPluginResolver()
+      ),
+      mapOf(ReleaseVersionAndPluginVersionMismatch::class to IgnoredLevel),
+      unwrapRemappedProblems = true,
+    )
 
   private val extractedPluginLocationCache = ConcurrentHashMap<Path, PluginCreationResult<IdePlugin>>()
 
@@ -91,7 +112,7 @@ class DefaultPluginDetailsProvider(
           }
       }
     } else {
-      super.createPlugin(pluginInfo, pluginFileLock)
+      idePluginManager.createPlugin(pluginFileLock.file, validateDescriptor = true, problemResolver = publishedPluginProblemResolver)
     }
   }
 
