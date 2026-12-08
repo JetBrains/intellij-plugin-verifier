@@ -24,6 +24,8 @@ import com.jetbrains.plugin.structure.intellij.platform.BundledModulesResolver
 import com.jetbrains.plugin.structure.intellij.platform.LayoutComponent
 import com.jetbrains.plugin.structure.intellij.plugin.IdePlugin
 import com.jetbrains.plugin.structure.intellij.plugin.IdePluginManager
+import com.jetbrains.plugin.structure.intellij.plugin.descriptors.IdeaPluginXmlDetector
+import com.jetbrains.plugin.structure.intellij.plugin.descriptors.createIdeaPluginXmlDetector
 import com.jetbrains.plugin.structure.intellij.problems.IntelliJPluginCreationResultResolver
 import com.jetbrains.plugin.structure.intellij.problems.JetBrainsPluginCreationResultResolver
 import com.jetbrains.plugin.structure.intellij.problems.PluginCreationResultResolver
@@ -45,9 +47,18 @@ class ProductInfoLayoutBasedPluginCollectionProvider(
 
   /**
    * Problem level remapping used for bundled plugins.
+   *
+   * Created once per provider: it is read from a classpath JSON resource and does not change.
    */
-  private val bundledPluginCreationResultResolver: PluginCreationResultResolver
-    get() = JetBrainsPluginCreationResultResolver.fromClassPathJson(IntelliJPluginCreationResultResolver())
+  private val bundledPluginCreationResultResolver: PluginCreationResultResolver by lazy {
+    JetBrainsPluginCreationResultResolver.fromClassPathJson(IntelliJPluginCreationResultResolver())
+  }
+
+  /**
+   * Shared by all plugin managers created by this provider, so that the XML parser factory is looked up once per
+   * provider instead of once per bundled plugin or module. Bundled plugins and modules are read sequentially.
+   */
+  private val ideaPluginXmlDetector: IdeaPluginXmlDetector by lazy { createIdeaPluginXmlDetector() }
 
   @Throws(IOException::class)
   override fun getPlugins(source: PluginCollectionSource<Path, *>): Collection<IdePlugin> {
@@ -109,7 +120,7 @@ class ProductInfoLayoutBasedPluginCollectionProvider(
     @Suppress("unused") layoutComponentName: String
   ): PluginWithArtifactPathResult {
     return IdePluginManager
-      .createManager(pathResolver)
+      .createManager(pathResolver, ideaPluginXmlDetector)
       .createBundledModule(pluginArtifactPath, ideVersion, descriptorName, bundledPluginCreationResultResolver)
       .withPath(pluginArtifactPath)
   }
@@ -121,7 +132,7 @@ class ProductInfoLayoutBasedPluginCollectionProvider(
     ideVersion: IdeVersion,
     layoutComponentName: String
   ) = IdePluginManager
-    .createManager(resourceResolver)
+    .createManager(resourceResolver, ideaPluginXmlDetector)
     .createBundledPlugin(pluginArtifactPath, ideVersion, descriptorPath, layoutComponentName)
     .withPath(pluginArtifactPath)
 
