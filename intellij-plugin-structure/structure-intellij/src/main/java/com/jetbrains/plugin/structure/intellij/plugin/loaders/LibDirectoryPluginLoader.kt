@@ -12,6 +12,8 @@ import com.jetbrains.plugin.structure.intellij.plugin.Classpath
 import com.jetbrains.plugin.structure.intellij.plugin.LibDirJarsClasspathProvider
 import com.jetbrains.plugin.structure.intellij.plugin.PluginCreator
 import com.jetbrains.plugin.structure.intellij.plugin.PluginCreator.Companion.createInvalidPlugin
+import com.jetbrains.plugin.structure.intellij.plugin.descriptors.IdeaPluginXmlDetector
+import com.jetbrains.plugin.structure.intellij.plugin.descriptors.createIdeaPluginXmlDetector
 import com.jetbrains.plugin.structure.intellij.plugin.module.ContentModuleScanner
 import com.jetbrains.plugin.structure.intellij.problems.PluginCreationResultResolver
 import com.jetbrains.plugin.structure.intellij.problems.PluginLibDirectoryIsEmpty
@@ -26,7 +28,8 @@ private const val JAR_ROOT_DESCRIPTOR_PREFIX = "../"
 
 internal class LibDirectoryPluginLoader(
   private val pluginLoaderRegistry: PluginLoaderProvider,
-  private val fileSystemProvider: JarFileSystemProvider
+  private val fileSystemProvider: JarFileSystemProvider,
+  ideaPluginXmlDetector: IdeaPluginXmlDetector = createIdeaPluginXmlDetector()
 ) : PluginLoader<LibDirectoryPluginLoader.Context> {
 
   private val jarLoader: JarPluginLoader
@@ -35,7 +38,7 @@ internal class LibDirectoryPluginLoader(
   private val directoryLoader: PluginDirectoryLoader
     get() = pluginLoaderRegistry.get<PluginDirectoryLoader.Context, PluginDirectoryLoader>()
 
-  private val contentModuleScanner = ContentModuleScanner(fileSystemProvider)
+  private val contentModuleScanner = ContentModuleScanner(fileSystemProvider, ideaPluginXmlDetector)
 
   private val libDirClasspathProvider = LibDirJarsClasspathProvider()
 

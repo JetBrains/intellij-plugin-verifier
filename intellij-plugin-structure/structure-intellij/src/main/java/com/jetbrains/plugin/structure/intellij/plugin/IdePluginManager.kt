@@ -12,6 +12,8 @@ import com.jetbrains.plugin.structure.base.utils.*
 import com.jetbrains.plugin.structure.intellij.plugin.PluginArchiveManager.Result.Extracted
 import com.jetbrains.plugin.structure.intellij.plugin.PluginArchiveManager.Result.Failed
 import com.jetbrains.plugin.structure.intellij.plugin.PluginCreator.Companion.createInvalidPlugin
+import com.jetbrains.plugin.structure.intellij.plugin.descriptors.IdeaPluginXmlDetector
+import com.jetbrains.plugin.structure.intellij.plugin.descriptors.createIdeaPluginXmlDetector
 import com.jetbrains.plugin.structure.intellij.plugin.loaders.*
 import com.jetbrains.plugin.structure.intellij.problems.IntelliJPluginCreationResultResolver
 import com.jetbrains.plugin.structure.intellij.problems.PluginCreationResultResolver
@@ -35,7 +37,8 @@ import kotlin.system.measureTimeMillis
 class IdePluginManager private constructor(
   private val myResourceResolver: ResourceResolver,
   private val pluginArchiveManager: PluginArchiveManager,
-  private val fileSystemProvider: JarFileSystemProvider = SingletonCachingJarFileSystemProvider
+  private val fileSystemProvider: JarFileSystemProvider = SingletonCachingJarFileSystemProvider,
+  ideaPluginXmlDetector: IdeaPluginXmlDetector = createIdeaPluginXmlDetector()
 ) : PluginManager<IdePlugin> {
 
   private val pluginLoaderRegistry = PluginLoaderProvider().apply {
@@ -43,7 +46,7 @@ class IdePluginManager private constructor(
     register(JarModuleLoader.Context::class.java, JarModuleLoader(fileSystemProvider))
     register(PluginDirectoryLoader.Context::class.java, PluginDirectoryLoader(pluginLoaderRegistry = this))
     register(LibDirectoryPluginLoader.Context::class.java,
-      LibDirectoryPluginLoader(pluginLoaderRegistry = this, fileSystemProvider)
+      LibDirectoryPluginLoader(pluginLoaderRegistry = this, fileSystemProvider, ideaPluginXmlDetector)
     )
     register(ModuleFromDescriptorLoader.Context::class.java, ModuleFromDescriptorLoader())
     register(JarOrDirectoryPluginLoader.Context::class.java, JarOrDirectoryPluginLoader(pluginLoaderRegistry = this))
@@ -257,6 +260,22 @@ class IdePluginManager private constructor(
     @JvmStatic
     fun createManager(resourceResolver: ResourceResolver, extractDirectory: Path, fileSystemProvider: JarFileSystemProvider): IdePluginManager =
       IdePluginManager(resourceResolver, PluginArchiveManager(extractDirectory), fileSystemProvider)
+
+    /**
+     * Creates a manager that reuses the given [ideaPluginXmlDetector] instead of creating its own.
+     *
+     * Creating a detector looks up an XML parser factory, which is slow. Callers that create many managers in a row,
+     * such as when reading all bundled plugins and modules of an IDE, should create one detector with
+     * [createIdeaPluginXmlDetector] and pass it to every manager. Do not share a detector between threads.
+     */
+    @JvmStatic
+    fun createManager(resourceResolver: ResourceResolver, ideaPluginXmlDetector: IdeaPluginXmlDetector): IdePluginManager =
+      IdePluginManager(
+        resourceResolver,
+        PluginArchiveManager(Settings.EXTRACT_DIRECTORY.getAsPath()),
+        SingletonCachingJarFileSystemProvider,
+        ideaPluginXmlDetector
+      )
 
     @JvmStatic
     fun createManager(

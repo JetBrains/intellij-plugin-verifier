@@ -37,7 +37,16 @@ object ModuleUnmarshaller {
     }
   }
 
+  /**
+   * One unmarshaller per thread, reused across calls.
+   *
+   * An unmarshaller is not thread-safe, but can be reused sequentially. Reusing it avoids setting up a new SAX parser
+   * for every module descriptor; JAXB keeps the parser it created for the first call. No listener, schema or event
+   * handler is set, so no state carries over between calls.
+   */
+  private val threadUnmarshaller = ThreadLocal.withInitial { jaxbContext.createUnmarshaller() }
+
   private val unmarshaller: Unmarshaller
     @Throws(JAXBException::class)
-    get() = jaxbContext.createUnmarshaller()
+    get() = threadUnmarshaller.get()
 }
