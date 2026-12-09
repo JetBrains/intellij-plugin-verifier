@@ -6,6 +6,7 @@ package com.jetbrains.pluginverifier.tests.dependencies
 
 import com.jetbrains.plugin.structure.base.utils.contentBuilder.ContentBuilder
 import com.jetbrains.plugin.structure.base.utils.contentBuilder.buildDirectory
+import com.jetbrains.plugin.structure.classes.resolvers.Resolver
 import com.jetbrains.plugin.structure.ide.Ide
 import com.jetbrains.plugin.structure.ide.IdeManager
 import com.jetbrains.plugin.structure.intellij.plugin.IdePlugin
@@ -20,6 +21,7 @@ import com.jetbrains.pluginverifier.tests.mocks.createPluginArchiveManager
 import com.jetbrains.pluginverifier.tests.mocks.getDetails
 import org.intellij.lang.annotations.Language
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -39,21 +41,37 @@ private const val FRONTBACK_IMPL_MODULE = "intellij.php.frontback.impl"
  * A bundled plugin that depends on the PHP plugin, such as Laravel Idea in PhpStorm.
  */
 private const val BUNDLED_PLUGIN_ID = "com.example.bundledPhpExtension"
+private const val BUNDLED_PLUGIN_CLASS = "com/example/bundled/BundledPhpExtension"
+private const val LEGACY_TOOL_PLUGIN_ID = "com.example.legacyPhpTool"
+private const val LEGACY_TOOL_CLASS = "com/example/legacy/LegacyPhpTool"
+private const val NEW_TOOL_PLUGIN_ID = "com.example.newPhpTool"
+private const val NEW_TOOL_CLASS = "com/example/tool/NewPhpTool"
 
 private class ContentModule(val name: String, val loading: String?, val className: String)
 
+// No on-demand module: a legacy `<depends>` doesn't activate it, so its classes aren't visible at runtime.
 private val PHP_CONTENT_MODULES = listOf(
   ContentModule(FRONTBACK_IMPL_MODULE, "embedded", "com/jetbrains/php/frontback/PhpFrontbackApi"),
   ContentModule("intellij.php.backend", loading = null, "com/jetbrains/php/PhpIndexImpl"),
   ContentModule("intellij.php.debugger", "required", "com/jetbrains/php/debug/PhpDebugDriver"),
-  ContentModule("intellij.php.remote.interpreter", "on-demand", "com/jetbrains/php/remote/PhpRemoteInterpreter"),
 )
 
 private class LayoutComponent(val name: String, val kind: String, val classPath: List<String>)
 
+private class BundledPlugin(val id: String, val dirName: String, val className: String, val dependencies: List<String>) {
+  val jarPath: String get() = "plugins/$dirName/lib/$dirName.jar"
+}
+
+private val BUNDLED_PLUGINS = listOf(
+  BundledPlugin(BUNDLED_PLUGIN_ID, "bundled-php-extension", BUNDLED_PLUGIN_CLASS, listOf(PHP_PLUGIN_ID, LEGACY_TOOL_PLUGIN_ID)),
+  BundledPlugin(LEGACY_TOOL_PLUGIN_ID, "legacy-php-tool", LEGACY_TOOL_CLASS, emptyList()),
+  BundledPlugin(NEW_TOOL_PLUGIN_ID, "new-php-tool", NEW_TOOL_CLASS, emptyList()),
+)
+
 /**
  * A plugin that declares a `<depends>com.jetbrains.php</depends>` must see the classes of all
- * content modules of the PHP plugin, such as `intellij.php.backend`, whatever their loading rule.
+ * content modules of the PHP plugin that the platform loads, such as `intellij.php.backend`,
+ * see [PHP_CONTENT_MODULES].
  *
  * By default, the IDE built here mirrors the PhpStorm layout: the `intellij.php.frontback.impl` content module is
  * bundled in the plugin `lib` directory, while `product-info.json` points to a non-existent JAR in
@@ -115,8 +133,17 @@ class ContentModuleOfDependsTargetTest : BasePluginTest() {
   fun `plugin that the IDE also bundles sees the content module classes of its dependencies`() {
     withResolverProvider(buildPhpStormLikeIde()) { resolverProvider ->
       // A newer version of a plugin that the IDE bundles, as verified by the Marketplace.
-      val plugin = buildPlugin(BUNDLED_PLUGIN_ID, "<depends>$PHP_PLUGIN_ID</depends>")
-      resolverProvider.assertResolvesPhpClasses(plugin, "The plugin")
+      // Unlike the bundled copy, it depends on the new tool rather than on the legacy one.
+      val plugin = buildPlugin(BUNDLED_PLUGIN_ID, "<depends>$PHP_PLUGIN_ID</depends><depends>$NEW_TOOL_PLUGIN_ID</depends>")
+      with(resolverProvider.provide(plugin.getDetails()).allResolver) {
+        assertResolvesPhpClasses("The plugin")
+        assertTrue("The plugin must resolve the classes of its own dependency", containsClass(NEW_TOOL_CLASS))
+        assertFalse(
+          "The plugin must not resolve the classes of a dependency of its bundled copy",
+          containsClass(LEGACY_TOOL_CLASS)
+        )
+        assertFalse("The plugin must not resolve the classes of its bundled copy", containsClass(BUNDLED_PLUGIN_CLASS))
+      }
     }
   }
 
@@ -134,14 +161,16 @@ class ContentModuleOfDependsTargetTest : BasePluginTest() {
   }
 
   private fun DefaultClassResolverProvider.assertResolvesPhpClasses(plugin: IdePlugin, subject: String) {
-    with(provide(plugin.getDetails()).allResolver) {
-      assertTrue("$subject must resolve the classes of the PHP plugin main module", containsClass(PHP_MAIN_MODULE_CLASS))
-      PHP_CONTENT_MODULES.forEach {
-        assertTrue(
-          "$subject must resolve the classes of the '${it.name}' content module of the PHP plugin",
-          containsClass(it.className)
-        )
-      }
+    provide(plugin.getDetails()).allResolver.assertResolvesPhpClasses(subject)
+  }
+
+  private fun Resolver.assertResolvesPhpClasses(subject: String) {
+    assertTrue("$subject must resolve the classes of the PHP plugin main module", containsClass(PHP_MAIN_MODULE_CLASS))
+    PHP_CONTENT_MODULES.forEach {
+      assertTrue(
+        "$subject must resolve the classes of the '${it.name}' content module of the PHP plugin",
+        containsClass(it.className)
+      )
     }
   }
 
@@ -164,8 +193,9 @@ class ContentModuleOfDependsTargetTest : BasePluginTest() {
     val layout = listOf(
       LayoutComponent("com.intellij", "plugin", listOf("lib/app.jar")),
       LayoutComponent(PHP_PLUGIN_ID, "plugin", phpPluginClassPath),
-      LayoutComponent(BUNDLED_PLUGIN_ID, "plugin", listOf("plugins/bundled-php-extension/lib/bundled-php-extension.jar")),
-    ) + PHP_CONTENT_MODULES.map {
+    ) + BUNDLED_PLUGINS.map {
+      LayoutComponent(it.id, "plugin", listOf(it.jarPath))
+    } + PHP_CONTENT_MODULES.map {
       LayoutComponent(it.name, "moduleV2", listOf("plugins/php-impl/lib/modules/${it.name}.jar"))
     }
 
@@ -184,11 +214,14 @@ class ContentModuleOfDependsTargetTest : BasePluginTest() {
         zip("module-descriptors.jar") { /* content modules are declared inline in 'plugin.xml' */ }
       }
       dir("plugins") {
-        dir("bundled-php-extension") {
-          dir("lib") {
-            zip("bundled-php-extension.jar") {
-              dir("META-INF") {
-                file("plugin.xml", bundledPluginXml)
+        BUNDLED_PLUGINS.forEach { bundledPlugin ->
+          dir(bundledPlugin.dirName) {
+            dir("lib") {
+              zip("${bundledPlugin.dirName}.jar") {
+                dir("META-INF") {
+                  file("plugin.xml", bundledPlugin.toPluginXml())
+                }
+                classFile(bundledPlugin.className)
               }
             }
           }
@@ -264,14 +297,13 @@ ${PHP_CONTENT_MODULES.joinToString("\n") { it.toContentXml() }}
     """.trimEnd()
   }
 
-  @Language("XML")
-  private val bundledPluginXml = """
+  private fun BundledPlugin.toPluginXml(): String = """
     <idea-plugin>
-      <id>$BUNDLED_PLUGIN_ID</id>
-      <name>Bundled PHP Extension</name>
+      <id>$id</id>
+      <name>$dirName</name>
       <version>1.0</version>
       <depends>com.intellij.modules.platform</depends>
-      <depends>$PHP_PLUGIN_ID</depends>
+${dependencies.joinToString("\n") { "      <depends>$it</depends>" }}
     </idea-plugin>
   """.trimIndent()
 
